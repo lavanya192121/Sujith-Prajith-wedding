@@ -5,8 +5,6 @@ import {
   MessageCircle,
   Navigation,
   Phone,
-  Volume2,
-  VolumeX,
 } from "lucide-react";
 
 import couplePhoto from "@/assets/couple-photo.jpg.asset.json";
@@ -152,22 +150,39 @@ const AUDIO_SRC = withBase("/ss.mpeg.mp3");
 
 function MusicPlayer() {
   const audioRef = useRef<HTMLAudioElement>(null);
-  const [playing, setPlaying] = useState(false);
-  const [hasPlayed, setHasPlayed] = useState(false);
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    const onPlay = () => {
-      setHasPlayed(true);
-      setPlaying(true);
-    };
-    const onPause = () => setPlaying(false);
-    audio.addEventListener("play", onPlay);
-    audio.addEventListener("pause", onPause);
 
-    // Guard against duplicate play() calls / unnecessary restarts.
     let playRequested = false;
+    let unmuted = false;
+
+    // tryPlay must be defined before onFirstInteraction (which calls it).
+    const tryPlay = () => {
+      if (playRequested) return;
+      if (!audio.paused) {
+        // Already playing - just make sure it's audible.
+        unmute();
+        return;
+      }
+      playRequested = true;
+      // Start muted (always allowed), then unmute once playing.
+      audio.muted = true;
+      const p = audio.play();
+      if (p && typeof p.then === "function") {
+        p.then(unmute).catch((err) => {
+          console.warn("[MusicPlayer] autoplay blocked:", err?.name, err?.message);
+          playRequested = false;
+        });
+      }
+    };
+
+    // onFirstInteraction must be defined before removeInteractionListeners
+    // (which references it) to avoid a temporal-dead-zone ReferenceError.
+    const onFirstInteraction = () => {
+      tryPlay();
+    };
 
     const removeInteractionListeners = () => {
       window.removeEventListener("click", onFirstInteraction);
@@ -175,75 +190,52 @@ function MusicPlayer() {
       window.removeEventListener("keydown", onFirstInteraction);
     };
 
-    const tryPlay = () => {
-      if (playRequested) return;
-      playRequested = true;
+    // Unmute once playback is actually running. Unmuting audio that is already
+    // playing is permitted by browsers even without a user gesture, so the song
+    // becomes audible automatically.
+    const unmute = () => {
+      if (unmuted) return;
+      unmuted = true;
       audio.muted = false;
-      const p = audio.play();
-      if (p && typeof p.then === "function") {
-        p.then(() => {
-          // Playback started - drop the interaction fallback listeners.
-          removeInteractionListeners();
-        }).catch((err) => {
-          // Surface the autoplay rejection instead of silently ignoring it.
-          console.warn("[MusicPlayer] autoplay blocked:", err?.name, err?.message);
-          // Autoplay blocked; allow the next user interaction to retry.
-          playRequested = false;
-        });
-      }
+      removeInteractionListeners();
     };
 
-    const onFirstInteraction = () => {
-      tryPlay();
-    };
+    // If the HTML `autoPlay` attribute already started muted playback (or if
+    // React StrictMode re-ran the effect after a prior successful play), unmute
+    // immediately instead of waiting for another event.
+    if (!audio.paused) {
+      unmute();
+    }
 
-    // Register a fallback for the first user interaction anywhere on the page
-    // so music starts even when the browser blocks unmuted autoplay.
+    audio.addEventListener("playing", unmute);
+
+    // Fallback: if the browser blocks even muted autoplay, the first user
+    // interaction anywhere on the page will start the music.
     window.addEventListener("click", onFirstInteraction);
     window.addEventListener("touchstart", onFirstInteraction);
     window.addEventListener("keydown", onFirstInteraction);
 
-    // Attempt autoplay immediately while unmuted.
+    // Attempt to start playback immediately via JS as well.
     tryPlay();
 
     return () => {
-      audio.removeEventListener("play", onPlay);
-      audio.removeEventListener("pause", onPause);
+      audio.removeEventListener("playing", unmute);
       removeInteractionListeners();
     };
   }, []);
 
-  const toggle = () => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (audio.paused) {
-      audio.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
-    } else {
-      audio.pause();
-      setPlaying(false);
-    }
-  };
-
+  // `autoPlay muted` at the HTML level is the most reliable way to trigger
+  // muted autoplay in all browsers. The effect then unmutes once playing.
   return (
-    <>
-      <audio ref={audioRef} src={AUDIO_SRC} loop preload="auto" muted={false} />
-      <button
-        type="button"
-        onClick={toggle}
-        aria-label={playing ? "Pause background music" : "Play background music"}
-        aria-pressed={playing}
-        className="fixed bottom-5 right-5 z-50 flex h-12 w-12 items-center justify-center rounded-full border border-gold/60 bg-background/80 text-sage-deep shadow-lg backdrop-blur transition-colors hover:bg-gold/20 sm:bottom-8 sm:right-8 sm:h-14 sm:w-14"
-      >
-        {playing || !hasPlayed ? (
-          <Volume2 className="relative z-10 h-5 w-5 sm:h-6 sm:w-6" />
-        ) : (
-          <VolumeX className="relative z-10 h-5 w-5 sm:h-6 sm:w-6" />
-        )}
-        {playing && (
-          <span aria-hidden className="absolute inset-0 rounded-full border border-gold/50 animate-ping" />
-        )}
-      </button>
-    </>
+    <audio
+      ref={audioRef}
+      src={AUDIO_SRC}
+      loop
+      preload="auto"
+      playsInline
+      autoPlay
+      muted
+    />
   );
 }
 
