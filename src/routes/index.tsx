@@ -65,8 +65,8 @@ function Invitation() {
         onFinished={handleCoverFinished}
       />
 
+      <MusicPlayer />
       {invitationVisible && <ScrollProgress />}
-      {invitationVisible && <MusicPlayer />}
       {invitationVisible && (
         <div aria-hidden className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
           <span className="ambient-orb ambient-orb-gold" />
@@ -148,39 +148,70 @@ function ScrollProgress() {
   );
 }
 
-const AUDIO_SRC = withBase("/s1.mpeg%20(1).mp3");
+const AUDIO_SRC = withBase("/ss.mpeg.mp3");
 
 function MusicPlayer() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
+  const [hasPlayed, setHasPlayed] = useState(false);
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    const onPlay = () => setPlaying(true);
+    const onPlay = () => {
+      setHasPlayed(true);
+      setPlaying(true);
+    };
     const onPause = () => setPlaying(false);
     audio.addEventListener("play", onPlay);
     audio.addEventListener("pause", onPause);
+
+    // Guard against duplicate play() calls / unnecessary restarts.
+    let playRequested = false;
+
+    const removeInteractionListeners = () => {
+      window.removeEventListener("click", onFirstInteraction);
+      window.removeEventListener("touchstart", onFirstInteraction);
+      window.removeEventListener("keydown", onFirstInteraction);
+    };
+
+    const tryPlay = () => {
+      if (playRequested) return;
+      playRequested = true;
+      audio.muted = false;
+      const p = audio.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          // Playback started - drop the interaction fallback listeners.
+          removeInteractionListeners();
+        }).catch((err) => {
+          // Surface the autoplay rejection instead of silently ignoring it.
+          console.warn("[MusicPlayer] autoplay blocked:", err?.name, err?.message);
+          // Autoplay blocked; allow the next user interaction to retry.
+          playRequested = false;
+        });
+      }
+    };
+
+    const onFirstInteraction = () => {
+      tryPlay();
+    };
+
+    // Register a fallback for the first user interaction anywhere on the page
+    // so music starts even when the browser blocks unmuted autoplay.
+    window.addEventListener("click", onFirstInteraction);
+    window.addEventListener("touchstart", onFirstInteraction);
+    window.addEventListener("keydown", onFirstInteraction);
+
+    // Attempt autoplay immediately while unmuted.
+    tryPlay();
+
     return () => {
       audio.removeEventListener("play", onPlay);
       audio.removeEventListener("pause", onPause);
+      removeInteractionListeners();
     };
   }, []);
-
-  useEffect(() => {
-    if (playing) return;
-    const start = () => {
-      const audio = audioRef.current;
-      if (!audio) return;
-      audio.play().then(() => setPlaying(true)).catch(() => {});
-    };
-    window.addEventListener("pointerdown", start, { once: true });
-    window.addEventListener("keydown", start, { once: true });
-    return () => {
-      window.removeEventListener("pointerdown", start);
-      window.removeEventListener("keydown", start);
-    };
-  }, [playing]);
 
   const toggle = () => {
     const audio = audioRef.current;
@@ -195,7 +226,7 @@ function MusicPlayer() {
 
   return (
     <>
-      <audio ref={audioRef} src={AUDIO_SRC} loop preload="auto" />
+      <audio ref={audioRef} src={AUDIO_SRC} loop preload="auto" muted={false} />
       <button
         type="button"
         onClick={toggle}
@@ -203,7 +234,7 @@ function MusicPlayer() {
         aria-pressed={playing}
         className="fixed bottom-5 right-5 z-50 flex h-12 w-12 items-center justify-center rounded-full border border-gold/60 bg-background/80 text-sage-deep shadow-lg backdrop-blur transition-colors hover:bg-gold/20 sm:bottom-8 sm:right-8 sm:h-14 sm:w-14"
       >
-        {playing ? (
+        {playing || !hasPlayed ? (
           <Volume2 className="relative z-10 h-5 w-5 sm:h-6 sm:w-6" />
         ) : (
           <VolumeX className="relative z-10 h-5 w-5 sm:h-6 sm:w-6" />
